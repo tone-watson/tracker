@@ -1,6 +1,11 @@
 # Changelog
 
 
+## v1.3.1 - 2026-11-26
+### CHANGED:
+- Retry the WAL switch when two services open the database together
+
+
 ## v1.3.0 - 2026-11-26
 ### CHANGED:
 - Sign in through Farm (id.noiseflood.farm) instead of a password form
