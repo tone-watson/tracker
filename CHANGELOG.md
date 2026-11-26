@@ -1,6 +1,11 @@
 # Changelog
 
 
+## v1.3.0 - 2026-11-26
+### CHANGED:
+- Sign in through Farm (id.noiseflood.farm) instead of a password form
+
+
 ## v1.2.3 - 2026-10-27
 ### CHANGED:
 - Update alias path in farm.json
