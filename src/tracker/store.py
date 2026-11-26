@@ -7,7 +7,8 @@ import logging
 import os
 import re
 import sqlite3
-from contextlib import contextmanager
+import time
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -135,9 +136,9 @@ class Store:
         self.path = str(path)
         self.now = now or (lambda: datetime.now(timezone.utc))
         Path(self.path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with sqlite3.connect(self.path, isolation_level=None) as db:
+        with closing(sqlite3.connect(self.path, timeout=10, isolation_level=None)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
-            db.execute("PRAGMA journal_mode=WAL")
+            self._enable_wal(db)
             db.execute("BEGIN IMMEDIATE")
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
@@ -149,6 +150,25 @@ class Store:
                 raise RuntimeError(
                     "Unsupported Tracker database schema; use the matching service version"
                 )
+
+    @staticmethod
+    def _enable_wal(db, wait=10):
+        # Converting a rollback-journal database to WAL upgrades a read lock to an
+        # exclusive one. SQLite refuses that upgrade at once, without the busy
+        # handler, while another opener holds a lock, so concurrent service starts
+        # retry here. WAL persists in the file, so later opens are a no-op.
+        deadline = time.monotonic() + wait
+        delay = 0.005
+        while True:
+            try:
+                db.execute("PRAGMA journal_mode=WAL")
+                return
+            except sqlite3.OperationalError as error:
+                busy = (getattr(error, "sqlite_errorcode", 0) & 0xFF) == sqlite3.SQLITE_BUSY
+                if not busy or time.monotonic() + delay > deadline:
+                    raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.1)
 
     @staticmethod
     def _schema(db, script):

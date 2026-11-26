@@ -1,8 +1,10 @@
 """Schema upgrades preserve user records and serialize across service startup."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import json
 import sqlite3
+import time
 
 from tracker.store import SCHEMA, Store
 
@@ -29,3 +31,24 @@ def test_upgrade_from_v1_keeps_existing_objects_events_and_receipts(tmp_path):
         assert db.execute('SELECT COUNT(*) FROM receipts').fetchone()[0] == 1
         assert db.execute('SELECT COUNT(*) FROM repositories').fetchone()[0] == 0
     assert stores[1].get('list', obj['id']) == obj
+
+
+def test_wal_switch_waits_for_another_opener_instead_of_failing(tmp_path):
+    # Switching to WAL takes a read lock, then upgrades it. While another
+    # connection holds the write lock, SQLite refuses that upgrade at once rather
+    # than wait (deadlock avoidance), which used to fail startup with
+    # "database is locked" when two services opened an old database together.
+    path = tmp_path / 'tracker.db'
+    with closing(sqlite3.connect(path, isolation_level=None)) as setup:
+        setup.executescript(SCHEMA)
+    with closing(sqlite3.connect(path, isolation_level=None)) as other:
+        other.execute('BEGIN IMMEDIATE')
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            starting = pool.submit(Store, path)
+            time.sleep(0.2)
+            assert not starting.done()
+            other.rollback()
+            store = starting.result(timeout=10)
+    with store.connect() as db:
+        assert db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
+        assert db.execute('PRAGMA user_version').fetchone()[0] == 2
