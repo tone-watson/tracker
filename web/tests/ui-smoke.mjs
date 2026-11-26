@@ -8,7 +8,7 @@ const origin = 'https://tracker.noiseflood.farm';
 const stamp = '2026-10-24T12:00:00.000000Z';
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const listPersonal = id(1), listFarm = id(2), repoTracker = id(3), repoNoise = id(4);
-const state = { auth: true, denySession: false, denyLogin: false, conflict: false, requests: [], updates: [], creates: [], detailCreates: [], logoutCount: 0 };
+const state = { auth: true, farmSignedIn: true, denySession: false, denyLogin: false, conflict: false, requests: [], updates: [], creates: [], detailCreates: [], logoutCount: 0 };
 const deferredGets = new Map();
 function holdGet(path) {
   let started, release;
@@ -51,19 +51,30 @@ await context.route('**/*', async route => {
   const body = method === 'GET' ? undefined : request.postDataJSON();
   state.requests.push({ method, path: pathname, query: Object.fromEntries(url.searchParams) });
   const reply = (status, data) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
-  if (['/', '/app.js', '/app.css'].includes(pathname)) {
-    const file = pathname === '/' ? 'index.html' : pathname.slice(1);
+  if (['/', '/login', '/app.js', '/app.css'].includes(pathname)) {
+    const file = ['/', '/login'].includes(pathname) ? 'index.html' : pathname.slice(1);
     return route.fulfill({ status: 200, contentType: file.endsWith('.js') ? 'application/javascript' : file.endsWith('.css') ? 'text/css' : 'text/html', body: await fs.readFile(root + '/' + file) });
   }
   if (pathname === '/auth/session') {
     if (state.denySession) return reply(403, { error: { code: 'service_access_denied', message: 'Tracker access denied for this session' } });
     return state.auth ? reply(200, { user: { id: 'fixture-user', email: 'fixture@example.invalid' } }) : reply(401, { error: { code: 'invalid_token', message: 'Sign in' } });
   }
-  if (pathname === '/auth/login') {
-    if (state.denyLogin) return reply(403, { error: { code: 'service_access_denied', message: 'Access denied', canSignOut: true } });
-    state.auth = true; return reply(200, { user: { id: 'fixture-user', email: 'fixture@example.invalid' } });
+  if (pathname === '/auth/start') {
+    // Stands in for the round trip to id.noiseflood.farm and the callback.
+    // Navigate with a page rather than a 302: Chromium does not route requests
+    // that follow a fulfilled redirect, which would escape this fixture.
+    const go = target => route.fulfill({ status: 200, contentType: 'text/html',
+      body: `<!doctype html><script>location.replace(${JSON.stringify(target)})</script>` });
+    const silent = url.searchParams.get('silent') === '1';
+    if (state.denyLogin) return go('/login?error=denied');
+    if (silent && !state.farmSignedIn) return go('/login');
+    state.auth = true; state.farmSignedIn = true;
+    return go('/');
   }
-  if (pathname === '/auth/logout') { assert.deepEqual(body, {}); state.logoutCount++; state.auth = false; state.denySession = false; return reply(200, { ok: true }); }
+  if (pathname === '/auth/logout') {
+    assert.deepEqual(body, {}); state.logoutCount++; state.auth = false; state.farmSignedIn = false; state.denySession = false;
+    return reply(200, { ok: true });
+  }
   if (!state.auth) return reply(401, { error: { code: 'invalid_token', message: 'Sign in' } });
   if (pathname === '/browser/api/v1/lists' && method === 'GET') return reply(200, { data: { items: lists, next_cursor: null } });
   if (pathname === '/browser/api/v1/repositories') return reply(200, { data: { items: repos, interval_hours: 4 } });
@@ -162,8 +173,11 @@ try {
     held = holdGet(firstPath);
     await first().click(); await held.requested;
     await page.locator('#logout').click();
+    // Sign-out navigates to the splash, so the held read dies with the old page.
+    await page.waitForURL(origin + '/login');
     await page.locator('#login').waitFor({ state: 'visible' });
-    await releaseGet(held);
+    held.release();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     assert.equal(await page.locator('#editor').isVisible(), false);
     assert.equal(await page.locator('#workspace').isVisible(), false);
     state.auth = true; await page.reload();
@@ -277,14 +291,21 @@ try {
     await page.locator('#reset-login').click();
     await page.locator('#reset-login').waitFor({ state: 'hidden' });
     assert.equal(state.logoutCount, before + 1);
+    assert.equal(new URL(page.url()).pathname, '/login', 'sign-out lands on the splash');
     state.denyLogin = true;
-    await page.locator('#login-form [name=email]').fill('fixture@example.invalid');
-    await page.locator('#login-form [name=password]').fill('test-only-password');
-    await page.locator('#login-form button[type=submit]').click();
-    await page.locator('#reset-login').waitFor({ state: 'visible' });
-    await page.getByText('Access denied', { exact: true }).waitFor();
-    await page.locator('#reset-login').click();
-    await page.locator('#reset-login').waitFor({ state: 'hidden' });
+    await page.locator('#farm-signin').click();
+    await page.getByText('Your Farm account does not have access to Tracker.', { exact: true }).waitFor();
+    state.denyLogin = false;
+    await page.locator('#farm-signin').click();
+    await page.locator('#workspace').waitFor({ state: 'visible' });
+    assert.equal(new URL(page.url()).pathname, '/');
+    await page.locator('#logout').click();
+    await page.locator('#login').waitFor({ state: 'visible' });
+    state.farmSignedIn = true;
+    await page.goto(origin + '/');
+    await page.locator('#workspace').waitFor({ state: 'visible' });
+    assert.ok(state.requests.some(entry => entry.path === '/auth/start' && entry.query.silent === '1'),
+      'a signed-out visit asks Farm silently before showing the splash');
   });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: results.length, results, mobile, browserErrors: errors }, null, 2));

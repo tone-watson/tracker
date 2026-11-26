@@ -593,6 +593,14 @@ summary {
 .login-card input {
   padding: 13px;
 }
+.login-card > a.primary {
+  border-radius: 7px;
+  text-decoration: none;
+}
+.login-card > a.primary:focus-visible {
+  outline: 3px solid #9aa77c;
+  outline-offset: 3px;
+}
 .login-card .error {
   color: #a14e38;
   margin-bottom: 0;

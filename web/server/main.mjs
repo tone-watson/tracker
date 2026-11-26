@@ -3,6 +3,7 @@ import { createSessions } from './sessions.mjs';
 import { createApp } from './app.mjs';
 import { createCentralFetch } from './central-fetch.mjs';
 import { authorityOrigin } from './authority-fetch.mjs';
+import { createSignIn } from './farm-signin.mjs';
 
 try { authorityOrigin(); }
 catch (error) {
@@ -10,19 +11,20 @@ catch (error) {
   process.exit(78);
 }
 
-let sessions;
+let sessions, signIn;
 try {
   const credential = fs.readFileSync('/srv/farm/private/tracker/secrets/tracker-web.token', 'utf8').trim();
   const key = fs.readFileSync('/srv/farm/private/tracker/secrets/tracker-web-vault.key', 'utf8').trim();
   if (!/^fbff_[A-Za-z0-9_-]{43,128}$/.test(credential)) throw new Error('Invalid client credential');
-  sessions = createSessions({
-    directory: '/var/lib/farm-tracker-web/sessions', key, central: createCentralFetch({ credential }),
-  });
+  const central = createCentralFetch({ credential });
+  sessions = createSessions({ directory: '/var/lib/farm-tracker-web/sessions', key, central });
+  signIn = createSignIn({ clientId: 'tracker-web', origin: 'https://tracker.noiseflood.farm', central,
+    cookie: '__Host-tracker_signin' });
 } catch {
   console.error('Tracker web configuration is unavailable. Complete scripts/setup_web.py for the selected Farm user and check private file permissions before restarting farm-tracker-web.service.');
   process.exit(78);
 }
-const server = createApp(sessions);
+const server = createApp(sessions, { signIn });
 sessions.sweep();
 const sweep = setInterval(() => sessions.sweep(), 12 * 3600000);
 sweep.unref();

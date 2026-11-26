@@ -157,8 +157,9 @@ dbops discovery and SQLite backup API cover the new database without changes.
 ## Browser and repository tasks
 
 The authenticated browser UI is served at `https://tracker.noiseflood.farm/`.
-An isolated `tracker-web` Farm browser client keeps encrypted server-side sessions;
-the browser receives an HttpOnly host-only cookie. Browser API requests use the
+People sign in on Farm's central sign-in site (`id.noiseflood.farm`); an isolated
+`tracker-web` Farm browser client redeems the returned code and keeps encrypted
+server-side sessions; the browser receives an HttpOnly host-only cookie. Browser API requests use the
 same Tracker audience tokens and live entitlement checks as MCP. The UI supports
 list/task creation, guarded edits, completion, due filters, extra text/JSON details
 and history. Repository tasks add a Farm list grouped by repository; see

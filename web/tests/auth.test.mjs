@@ -10,6 +10,7 @@ import { createApp } from '../server/app.mjs';
 import { createBffVault } from '../server/vault.mjs';
 import { createCentralFetch } from '../server/central-fetch.mjs';
 import { createTrackerFetch } from '../server/tracker-fetch.mjs';
+import { createSignIn } from '../server/farm-signin.mjs';
 import http from 'node:http';
 
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -27,15 +28,21 @@ const verifier = () => createVerifier(async () => ({ keys: [jwk] }));
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tracker-auth-test-'));
   const key = crypto.randomBytes(32).toString('base64');
-  const state = { deny: false, logoutFails: false, services: 0, me: 0, refresh: false, lostRefresh: false, refreshCalls: 0 };
+  const state = { deny: false, logoutFails: false, services: 0, me: 0, refresh: false, lostRefresh: false, refreshCalls: 0,
+    exchanges: [], exchangeStatus: 200, challenge: null };
   const pair = { token: 'central-access-secret', refresh_token: 'central-refresh-secret',
     user_id: 'user-1', email: 'user@example.invalid', app_session: { id: 'family-1', client_id: 'tracker-web' } };
   const central = async (input, init) => {
     const route = new URL(input).pathname;
     const reply = (status, data) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-    if (route.endsWith('/login')) {
-      assert.equal(JSON.parse(init.body).client_id, 'tracker-web');
-      return reply(200, { success: true, data: pair });
+    if (route.endsWith('/app-session/exchange')) {
+      const request = JSON.parse(init.body);
+      state.exchanges.push(request);
+      assert.equal(request.client_id, 'tracker-web');
+      assert.equal(request.redirect_uri, 'https://tracker.noiseflood.farm/auth/callback');
+      if (state.challenge) assert.equal(crypto.createHash('sha256').update(request.code_verifier).digest('base64url'), state.challenge);
+      if (state.exchangeStatus !== 200) return reply(state.exchangeStatus, { success: false, error: 'service_access_denied' });
+      return reply(200, { success: true, data: { ...pair, access_token: pair.token } });
     }
     if (route.endsWith('/me')) { state.me++; return reply(200, { success: true, data: pair }); }
     if (route.endsWith('/service-token')) {
@@ -57,8 +64,14 @@ function fixture(t) {
   const options = { directory, key, central, verify: verifier() };
   let sessions = createSessions(options);
   t.after(() => { sessions.dispose(); fs.rmSync(directory, { recursive: true, force: true }); });
-  return { options, state, get sessions() { return sessions; }, restart() { sessions.dispose(); sessions = createSessions(options); } };
+  return { options, state, central, get sessions() { return sessions; }, restart() { sessions.dispose(); sessions = createSessions(options); } };
 }
+const adopted = f => f.sessions.adopt({
+  tokens: { access_token: 'central-access-secret', refresh_token: 'central-refresh-secret',
+    app_session: { id: 'family-1', client_id: 'tracker-web' } },
+  user: { id: 'user-1', email: 'user@example.invalid' },
+});
+const capabilities = async () => ({ status: 200, body: JSON.stringify({ data: { contract: 'farm.tracker/1', service_id: 'tracker' } }) });
 
 test('service tokens reject wrong audience, scope, client, type, lifetime and signature', async () => {
   const verify = verifier();
@@ -74,19 +87,19 @@ test('service tokens reject wrong audience, scope, client, type, lifetime and si
 });
 
 test('real shared client persists encrypted sessions, restores after restart and coalesces authorization', async t => {
-  const f = fixture(t), id = await f.sessions.login('user@example.invalid', 'password');
+  const f = fixture(t), id = adopted(f);
   await Promise.all(Array.from({ length: 12 }, () => f.sessions.authorize(id)));
   assert.equal(f.state.services, 1);
   const disk = fs.readFileSync(path.join(f.options.directory, fs.readdirSync(f.options.directory)[0]), 'utf8');
   assert.ok(!disk.includes('central-access-secret') && !disk.includes('central-refresh-secret'));
+  const restored = f.state.me;
   f.restart();
   assert.equal((await f.sessions.authorize(id)).user.id, 'user-1');
-  assert.equal(f.state.me, 1);
-  await assert.rejects(f.sessions.login('other@example.invalid', 'password', id), { status: 409 });
+  assert.equal(f.state.me, restored + 1);
 });
 
 test('denial preserves logout, failed logout retains authority, successful logout invalidates cookie', async t => {
-  const f = fixture(t), id = await f.sessions.login('user@example.invalid', 'password');
+  const f = fixture(t), id = adopted(f);
   f.state.deny = true;
   await assert.rejects(f.sessions.authorize(id), { status: 403 });
   f.state.logoutFails = true;
@@ -99,7 +112,7 @@ test('denial preserves logout, failed logout retains authority, successful logou
 });
 
 test('renewal persists replacement credentials and an interrupted renewal cannot replay after restart', async t => {
-  const f = fixture(t), id = await f.sessions.login('user@example.invalid', 'password');
+  const f = fixture(t), id = adopted(f);
   f.state.refresh = true;
   await f.sessions.authorize(id);
   assert.equal(f.state.refreshCalls, 1);
@@ -113,35 +126,111 @@ test('renewal persists replacement credentials and an interrupted renewal cannot
   assert.equal(f.state.refreshCalls, 2);
 });
 
-test('HTTP login uses opaque secure cookies, rejects CSRF/bearer fallback, and never exposes central tokens', async t => {
-  const f = fixture(t), server = createApp(f.sessions, { upstream: async () => ({ status: 200, body: JSON.stringify({ data: { contract: 'farm.tracker/1', service_id: 'tracker' } }) }) });
+test('sessions end after thirty days without use, not thirty days after sign-in', async t => {
+  const f = fixture(t), id = adopted(f), vault = createBffVault(f.options.directory, f.options.key);
+  const day = 86400000, record = () => vault.load(id);
+  vault.save(id, { ...record(), createdAt: Date.now() - 45 * day, usedAt: Date.now() - 29 * day });
+  await f.sessions.authorize(id);
+  assert.ok(record().usedAt > Date.now() - 60000, 'use moves the idle window');
+  f.restart();
+  vault.save(id, { ...record(), usedAt: Date.now() - LIFETIME - 1000 });
+  await assert.rejects(f.sessions.authorize(id), { status: 401 });
+});
+
+async function serve(t, f) {
+  const signIn = createSignIn({ clientId: 'tracker-web', origin: 'https://tracker.noiseflood.farm', central: f.central,
+    cookie: '__Host-tracker_signin' });
+  const server = createApp(f.sessions, { upstream: capabilities, signIn });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;
-  const headers = { 'Content-Type': 'application/json', Origin: 'https://tracker.noiseflood.farm' };
-  const body = JSON.stringify({ email: 'user@example.invalid', password: 'password' });
+  return { base, get: (route, Cookie) => fetch(base + route, { redirect: 'manual', headers: Cookie ? { Cookie } : {} }) };
+}
+const cookieOf = (response, name) => response.headers.getSetCookie().find(value => value.startsWith(name + '='));
+async function begin(f, get, silent = false) {
+  const started = await get('/auth/start' + (silent ? '?silent=1' : ''));
+  assert.equal(started.status, 302);
+  const location = new URL(started.headers.get('location'));
+  f.state.challenge = location.searchParams.get('code_challenge');
+  return { location, flow: cookieOf(started, '__Host-tracker_signin').split(';')[0] };
+}
+
+test('sign-in sends the browser to Farm with PKCE and adopts the returned session', async t => {
+  const f = fixture(t), { get } = await serve(t, f);
+  const { location, flow } = await begin(f, get);
+  assert.equal(location.origin + location.pathname, 'https://id.noiseflood.farm/authorize');
+  assert.equal(location.searchParams.get('client_id'), 'tracker-web');
+  assert.equal(location.searchParams.get('redirect_uri'), 'https://tracker.noiseflood.farm/auth/callback');
+  assert.equal(location.searchParams.get('code_challenge_method'), 'S256');
+  assert.equal(location.searchParams.get('prompt'), null);
+  const state = location.searchParams.get('state'), code = 'c'.repeat(43);
+  const done = await get('/auth/callback?' + new URLSearchParams({ code, state }), flow);
+  assert.equal(done.status, 302);
+  assert.equal(done.headers.get('location'), '/');
+  const session = cookieOf(done, '__Host-tracker_session');
+  assert.match(session, /^__Host-tracker_session=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000$/);
+  assert.ok(!session.includes('Domain='));
+  assert.ok(!(await done.text()).includes('secret'));
+  const Cookie = session.split(';')[0];
+  assert.equal((await get('/auth/session', Cookie)).status, 200);
+  const again = await get('/auth/callback?' + new URLSearchParams({ code, state }), flow);
+  assert.equal(again.headers.get('location'), '/login?error=expired');
+  assert.equal(f.state.exchanges.length, 1, 'a flow is single use');
+  assert.equal((await get('/auth/start', Cookie)).headers.get('location'), '/', 'a live session skips Farm');
+});
+
+test('callbacks with a wrong state, missing flow or bad code never exchange', async t => {
+  const f = fixture(t), { get } = await serve(t, f);
+  const { location, flow } = await begin(f, get);
+  const state = location.searchParams.get('state'), code = 'c'.repeat(43);
+  for (const [query, cookie] of [[{ code, state: 'x'.repeat(43) }, flow], [{ code, state }, ''],
+    [{ code: 'short', state }, flow]]) {
+    const response = await get('/auth/callback?' + new URLSearchParams(query), cookie);
+    assert.equal(response.headers.get('location'), '/login?error=expired');
+  }
+  assert.equal(f.state.exchanges.length, 0);
+});
+
+test('a silent check falls back to the splash, and denial is explained', async t => {
+  const f = fixture(t), { get } = await serve(t, f);
+  let { location, flow } = await begin(f, get, true);
+  assert.equal(location.searchParams.get('prompt'), 'none');
+  const quiet = await get('/auth/callback?' + new URLSearchParams({ error: 'login_required', state: location.searchParams.get('state') }), flow);
+  assert.equal(quiet.headers.get('location'), '/login');
+  ({ location, flow } = await begin(f, get));
+  const refused = await get('/auth/callback?' + new URLSearchParams({ error: 'access_denied', state: location.searchParams.get('state') }), flow);
+  assert.equal(refused.headers.get('location'), '/login?error=denied');
+  ({ location, flow } = await begin(f, get));
+  f.state.exchangeStatus = 403;
+  const denied = await get('/auth/callback?' + new URLSearchParams({ code: 'c'.repeat(43), state: location.searchParams.get('state') }), flow);
+  assert.equal(denied.headers.get('location'), '/login?error=denied');
+  assert.equal(cookieOf(denied, '__Host-tracker_session'), undefined);
+});
+
+test('a just-adopted session that is refused shows the splash instead of looping', async t => {
+  const f = fixture(t), { get } = await serve(t, f);
+  const id = adopted(f), vault = createBffVault(f.options.directory, f.options.key);
+  vault.save(id, { ...vault.load(id), tokens: { ...vault.load(id).tokens, app_session: { id: 'family-1', client_id: 'other' } } });
+  const response = await get('/auth/start?silent=1', `${COOKIE}=${id}`);
+  assert.equal(response.headers.get('location'), '/login?error=failed');
+  assert.match(cookieOf(response, '__Host-tracker_session'), /Max-Age=0/);
+});
+
+test('sign-out ends the Farm sign-in, rejects CSRF and bearer fallback, and hands off to Farm', async t => {
+  const f = fixture(t), { base } = await serve(t, f);
+  const Cookie = `${COOKIE}=${adopted(f)}`;
+  const headers = { 'Content-Type': 'application/json', Origin: 'https://tracker.noiseflood.farm', Cookie };
   assert.equal((await fetch(base + '/auth/session')).status, 401);
-  assert.equal((await fetch(base + '/auth/login', { method: 'POST', headers: { ...headers, Origin: 'https://attacker.invalid' }, body })).status, 403);
-  const result = await fetch(base + '/auth/login', { method: 'POST', headers, body });
-  assert.equal(result.status, 200);
-  const setCookie = result.headers.get('set-cookie');
-  assert.match(setCookie, /^__Host-tracker_session=[A-Za-z0-9_-]{43};/);
-  assert.match(setCookie, /Secure; HttpOnly; SameSite=Lax/);
-  assert.ok(!setCookie.includes('Domain='));
-  const text = await result.text(); assert.ok(!text.includes('secret') && !text.includes('token'));
-  const Cookie = setCookie.split(';')[0];
-  assert.equal((await fetch(base + '/auth/session', { headers: { Cookie } })).status, 200);
   assert.equal((await fetch(base + '/auth/session', { headers: { Cookie, Authorization: 'Bearer wrong' } })).status, 401);
   assert.equal((await fetch(base + '/auth/session', { headers: { Cookie: Cookie + '; ' + Cookie } })).status, 401);
-  assert.equal((await fetch(base + '/server/main.mjs')).status, 404);
-  assert.equal((await fetch(base + '/auth/logout', { method: 'POST', headers: { ...headers, Cookie }, body: '{}' })).status, 200);
+  assert.equal((await fetch(base + '/auth/logout', { method: 'POST', headers: { ...headers, Origin: 'https://attacker.invalid' }, body: '{}' })).status, 403);
+  const out = await fetch(base + '/auth/logout', { method: 'POST', headers, body: '{}' });
+  assert.equal(out.status, 200);
+  assert.equal((await out.json()).signOut, 'https://id.noiseflood.farm/logout?client_id=tracker-web');
   assert.equal((await fetch(base + '/auth/session', { headers: { Cookie } })).status, 401);
-  f.state.deny = true;
-  const denied = await fetch(base + '/auth/login', { method: 'POST', headers, body });
-  assert.equal(denied.status, 403);
-  assert.equal((await denied.json()).error.canSignOut, true);
-  const deniedCookie = denied.headers.get('set-cookie').split(';')[0];
-  assert.equal((await fetch(base + '/auth/logout', { method: 'POST', headers: { ...headers, Cookie: deniedCookie }, body: '{}' })).status, 200);
+  assert.equal((await fetch(base + '/auth/login', { method: 'POST', headers, body: '{}' })).status, 404);
+  assert.equal((await fetch(base + '/server/main.mjs')).status, 404);
+  assert.equal((await fetch(base + '/login')).status, 200);
 });
 
 test('central transport refuses arbitrary destinations before sending its private credential', async () => {
@@ -180,8 +269,7 @@ test('browser proxy preserves revisions and conflicts, chooses per-operation sco
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const headers = { 'Content-Type': 'application/json', Origin: 'https://tracker.noiseflood.farm' };
-  const login = await fetch(base + '/auth/login', { method: 'POST', headers, body: JSON.stringify({ email: 'user@example.invalid', password: 'password' }) });
-  const Cookie = login.headers.get('set-cookie').split(';')[0];
+  const Cookie = `${COOKIE}=${adopted(f)}`;
   headers.Cookie = Cookie;
   const get = () => fetch(base + '/browser/api/v1/items?limit=50&status=open', { headers: { Cookie } });
   assert.equal((await get()).status, 200);
@@ -218,7 +306,7 @@ test('unauthenticated requests, unsupported bodies and oversized mutations never
   const headers = { 'Content-Type': 'application/json', Origin: 'https://tracker.noiseflood.farm' };
   assert.equal((await fetch(base + '/browser/api/v1/lists', { method: 'POST', headers, body: '{}' })).status, 401);
   assert.equal(calls.length, 0);
-  const id = await f.sessions.login('user@example.invalid', 'password'); headers.Cookie = `${COOKIE}=${id}`;
+  headers.Cookie = `${COOKIE}=${adopted(f)}`;
   for (const [overrides, body, expected] of [
     [{ 'Content-Type': 'text/plain' }, '{}', 415],
     [{ 'Content-Encoding': 'gzip' }, '{}', 415],

@@ -33,9 +33,10 @@ async function request(path, method = 'GET', value) {
   let data;
   try { data = await response.json(); } catch { throw new Error('The server returned an unreadable response. Refresh before trying again.'); }
   if (!response.ok) {
-    if (response.status === 401 && path !== '/auth/login') signedOut();
+    if (response.status === 401) signedOut();
     const error = new Error(data.error?.message || 'The request could not be completed.');
     error.code = data.error?.code;
+    error.status = response.status;
     if (data.error?.canSignOut || (path === '/auth/session' && response.status === 403)) $('#reset-login').hidden = false;
     if (error.code === 'revision_conflict') error.message = 'This task changed elsewhere. Close and reopen it to review the latest version before saving.';
     if (error.code === 'cursor_conflict') error.message = 'The list changed while loading. Refresh to load its current tasks.';
@@ -56,6 +57,7 @@ async function pages(path) {
   return values;
 }
 async function signedIn(user) {
+  if (location.pathname !== '/') history.replaceState(null, '', '/');
   $('#account').textContent = user?.name || user?.email || 'Farm account';
   $('#login').hidden = true; $('#workspace').hidden = false; $('#loading').hidden = true;
   await refresh();
@@ -219,18 +221,14 @@ async function submit(form, errorNode, work) {
   try { await work(); } catch (error) { errorNode.textContent = error.message; }
   finally { button.disabled = false; }
 }
-$('#login-form').addEventListener('submit', event => {
-  event.preventDefault(); const form = event.currentTarget;
-  submit(form, $('#login-error'), async () => {
-    const response = await request('/auth/login', 'POST', { email: form.elements.email.value, password: form.elements.password.value });
-    form.elements.password.value = ''; await signedIn(response.user);
-  });
-});
-$('#reset-login').addEventListener('click', async () => {
-  try { await request('/auth/logout', 'POST', {}); $('#reset-login').hidden = true; $('#login-error').textContent = ''; }
-  catch (error) { $('#login-error').textContent = error.message; }
-});
-$('#logout').addEventListener('click', async () => { try { await request('/auth/logout', 'POST', {}); signedOut(); } catch (error) { message(error.message, true); } });
+// Signing out of Farm signs out every app; Farm then returns to the splash.
+async function signOut() {
+  const data = await request('/auth/logout', 'POST', {});
+  location.replace(typeof data.signOut === 'string' && data.signOut.startsWith('https://id.noiseflood.farm/logout?')
+    ? data.signOut : '/login');
+}
+$('#reset-login').addEventListener('click', () => signOut().catch(error => { $('#login-error').textContent = error.message; }));
+$('#logout').addEventListener('click', () => signOut().catch(error => message(error.message, true)));
 $('#refresh').addEventListener('click', () => refresh().then(() => message()).catch(error => message(error.message, true)));
 $('#sync').addEventListener('click', async () => {
   $('#sync').disabled = true;
@@ -290,5 +288,20 @@ $('#search').maxLength = 200;
 $('#search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => loadItems().catch(error => message(error.message, true)), 250); });
 $('#overdue').addEventListener('change', () => loadItems().catch(error => message(error.message, true)));
 $('#load-more').addEventListener('click', () => loadItems(true).catch(error => message(error.message, true)));
+const SIGN_IN_REASONS = {
+  denied: 'Your Farm account does not have access to Tracker.',
+  expired: 'That sign-in expired. Please try again.',
+  failed: 'Farm could not complete the sign-in. Please try again.',
+  unavailable: 'Farm sign-in is unavailable. Please try again shortly.',
+};
 try { const response = await request('/auth/session'); await signedIn(response.user); }
-catch (error) { if ($('#workspace').hidden) signedOut(); else message(error.message, true); }
+catch (error) {
+  if (!$('#workspace').hidden) message(error.message, true);
+  // Ask Farm quietly first; Farm returns to /login (the splash) when nobody is signed in.
+  else if (error.status === 401 && location.pathname !== '/login') location.replace('/auth/start?silent=1');
+  else {
+    signedOut();
+    const reason = new URLSearchParams(location.search).get('error');
+    $('#login-error').textContent = SIGN_IN_REASONS[reason] || (error.status === 401 ? '' : error.message);
+  }
+}

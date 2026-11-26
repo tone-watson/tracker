@@ -80,8 +80,14 @@ cd /srv/farm/private/tracker
 The account must already have Tracker read/write entitlement. Browser credentials
 are in ignored `secrets/tracker-web.token` and `secrets/tracker-web-vault.key`;
 encrypted browser sessions live in `/var/lib/farm-tracker-web/sessions`, created
-by systemd. The initial UI uses Farm email/password sign-in; passkeys are not
-registered for this new client.
+by systemd. Since 2026-11-26 the UI signs in through Farm's central sign-in
+site (`id.noiseflood.farm`, contract
+`/srv/farm/sys/api/docs/security/central-sign-in-v1.md`): Tracker never
+receives a password. A signed-out visit asks Farm silently first and shows the
+**Sign in on Farm** splash only when there is no Farm sign-in; passkeys work
+there. The registered callback is `https://tracker.noiseflood.farm/auth/callback`.
+Sessions end after 30 days without use; signing out ends the Farm sign-in for
+every app.
 
 Prepare all discovered repositories with a root TODO file and import them:
 
@@ -124,7 +130,8 @@ public DNS/tunnel configuration stays the same. Raw `/api/` stays on the API;
 frontend assets, `/auth/` and `/browser/api/` use the browser backend. No further
 Cloudflare tunnel restart is needed.
 
-Open `https://tracker.noiseflood.farm/` and sign in. Confirm ordinary lists and
+Open `https://tracker.noiseflood.farm/`; if you are signed in to Farm the
+workspace opens directly, otherwise press **Sign in on Farm**. Confirm ordinary lists and
 Farm repository groups, edit a disposable source task, and verify both its
 Markdown checkbox and Tracker history. The sync status should settle to synced.
 The two new MCP tools need tool-catalog refresh; existing Tracker OAuth scopes

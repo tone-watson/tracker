@@ -4,7 +4,9 @@ import { createCentralFetch } from './central-fetch.mjs';
 import { createVerifier, HttpError } from './service-token.mjs';
 
 export const COOKIE = '__Host-tracker_session';
+/** A session ends after this long without use; any use extends it. */
 export const LIFETIME = 30 * 86400000;
+const USE_INTERVAL = 3600000;
 const expired = () => new HttpError(401, 'invalid_token', 'Sign in to use Tracker.');
 
 export function createSessions({ directory, key, central = createCentralFetch(), verify = createVerifier() }) {
@@ -45,7 +47,7 @@ export function createSessions({ directory, key, central = createCentralFetch(),
     if (!['todos.read', 'todos.write'].includes(scope)) throw expired();
     const data = record(id), item = entry(id);
     item.used = Date.now();
-    if (item.closed || data.createdAt + LIFETIME <= Date.now() ||
+    if (item.closed || (data.usedAt ?? data.createdAt) + LIFETIME <= Date.now() ||
         (data.tokens?.refresh_pending && !item.pending.size) ||
         data.tokens?.app_session?.client_id !== 'tracker-web') throw expired();
     const cached = item.cache.get(scope);
@@ -68,6 +70,8 @@ export function createSessions({ directory, key, central = createCentralFetch(),
           until: Math.min(Date.now() + issued.expires_in * 1000, claims.exp * 1000) - 30000,
           token: issued.access_token,
         });
+        if (Date.now() - (current.usedAt ?? current.createdAt) >= USE_INTERVAL)
+          vault.save(id, { ...record(id), usedAt: Date.now() });
         return { user: current.user, token: issued.access_token };
       })().finally(() => item.pending.delete(scope));
       item.pending.set(scope, pending);
@@ -75,26 +79,23 @@ export function createSessions({ directory, key, central = createCentralFetch(),
     return item.pending.get(scope);
   }
   return {
-    async login(email, password, previous) {
-      if (previous) {
-        try {
-          if (record(previous).tokens) throw new HttpError(409, 'sign_out_first', 'Sign out before changing accounts.');
-        } catch (error) { if (error.status !== 401) throw error; }
-      }
-      const id = vault.create(), item = entry(id);
-      item.busy = true;
-      try {
-        await item.auth.login(email, password);
-        const user = item.auth.getState().user, saved = record(id);
-        if (!(user?.id ?? user?.user_id) || saved.tokens?.app_session?.client_id !== 'tracker-web')
-          throw new HttpError(502, 'invalid_response', 'Farm did not confirm the Tracker session.');
-        vault.save(id, { ...saved, user: { id: String(user.id ?? user.user_id), email: String(user.email) } });
-        return id;
-      } catch (error) {
-        if (record(id).tokens) error.sessionId = id;
-        else remove(id);
-        throw error;
-      } finally { item.busy = false; }
+    /** Store a session redeemed from Farm sign-in; returns its new opaque handle. */
+    adopt({ tokens, user }) {
+      if (tokens?.app_session?.client_id !== 'tracker-web' || !user?.id)
+        throw new HttpError(502, 'invalid_response', 'Farm did not confirm the Tracker session.');
+      const id = vault.create();
+      vault.save(id, { ...record(id), tokens, user: { id: String(user.id), email: String(user.email ?? '') },
+        usedAt: Date.now() });
+      return id;
+    },
+    /** True when a handle was adopted within ``window`` ms (redirect-loop guard). */
+    recent(id, window) {
+      try { return record(id).createdAt > Date.now() - window; } catch { return false; }
+    },
+    /** Drop a local session without signing out of Farm (which would end every app). */
+    forget(id) {
+      try { record(id); } catch { return; }
+      remove(id);
     },
     authorize,
     invalidate(id) { runtime.get(id)?.cache.clear(); },

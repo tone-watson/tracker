@@ -10,35 +10,21 @@
   </head>
   <body>
     <section id="login" class="login-screen" hidden>
-      <form id="login-form" class="login-card">
+      <div class="login-card">
         <div class="wordmark">
           <span class="mark">✓</span> TRACKER
           <span class="farm-label">/ FARM</span>
         </div>
         <h1>A little less<br />on your mind.</h1>
         <p>Your lists, your projects, and what’s next.</p>
-        <label
-          >Farm email<input
-            name="email"
-            type="email"
-            autocomplete="username"
-            required
-        /></label>
-        <label
-          >Password<input
-            name="password"
-            type="password"
-            autocomplete="current-password"
-            required
-        /></label>
         <p id="login-error" class="error" role="alert"></p>
-        <button class="primary" type="submit">
-          Sign in to Tracker <span>→</span>
-        </button>
+        <a id="farm-signin" class="primary" href="/auth/start">
+          Sign in on Farm <span>→</span>
+        </a>
         <button id="reset-login" class="quiet" type="button" hidden>
-          Sign out of the previous session
+          Sign out of Farm
         </button>
-      </form>
+      </div>
     </section>
     <div id="workspace" class="workspace" hidden>
       <aside class="sidebar">

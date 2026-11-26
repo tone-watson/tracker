@@ -2,9 +2,11 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { COOKIE, LIFETIME } from './sessions.mjs';
+import { COOKIE } from './sessions.mjs';
 import { HttpError } from './service-token.mjs';
 import { createTrackerFetch } from './tracker-fetch.mjs';
+import { createSignIn, readCookie } from './farm-signin.mjs';
+import { createCentralFetch } from './central-fetch.mjs';
 
 const ORIGIN = 'https://tracker.noiseflood.farm';
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -26,13 +28,12 @@ const ASSETS = new Map([
   ['/app.js', ['app.js', 'application/javascript; charset=utf-8']],
   ['/app.css', ['app.css', 'text/css; charset=utf-8']],
 ]);
-const cookie = (id, age = LIFETIME / 1000) =>
+const SIGNIN_COOKIE = '__Host-tracker_signin';
+// The browser keeps the handle long; the server ends it after LIFETIME without use.
+const COOKIE_AGE = 400 * 86400;
+const cookie = (id, age = COOKIE_AGE) =>
   `${COOKIE}=${id}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`;
-function handle(req) {
-  const values = (req.headers.cookie || '').split(';').map(s => s.trim())
-    .filter(s => s.startsWith(COOKIE + '='));
-  return values.length === 1 ? values[0].slice(COOKIE.length + 1) : '';
-}
+const handle = req => readCookie(req, COOKIE);
 async function body(req, maximum = 256 * 1024) {
   if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '') || req.headers['content-encoding'])
     throw new HttpError(415, 'invalid_request', 'Uncompressed JSON is required.');
@@ -53,6 +54,7 @@ async function body(req, maximum = 256 * 1024) {
 export function createApp(sessions, {
   upstream = createTrackerFetch(),
   publicDirectory = fileURLToPath(new URL('../public/', import.meta.url)),
+  signIn = createSignIn({ clientId: 'tracker-web', origin: ORIGIN, central: createCentralFetch(), cookie: SIGNIN_COOKIE }),
 } = {}) {
   const attempts = new Map();
   function limit(req) {
@@ -80,6 +82,11 @@ export function createApp(sessions, {
     const json = (status, data) => {
       res.setHeader('Content-Type', 'application/json'); res.writeHead(status); res.end(JSON.stringify(data));
     };
+    const redirect = (location, cookies = []) => {
+      if (cookies.length) res.setHeader('Set-Cookie', cookies);
+      res.writeHead(302, { Location: location }); res.end();
+    };
+    const splash = error => '/login' + (error ? '?' + new URLSearchParams({ error }) : '');
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -102,7 +109,8 @@ export function createApp(sessions, {
       }
       const apiPath = pathname.startsWith('/browser/api/') ? pathname.slice('/browser'.length) : null;
       const methods = apiPath ? ROUTES.find(([pattern]) => pattern.test(apiPath))?.[1] :
-        pathname === '/auth/session' ? ['GET'] : ['/auth/login', '/auth/logout'].includes(pathname) ? ['POST'] : null;
+        ['/auth/session', '/auth/start', '/auth/callback'].includes(pathname) ? ['GET'] :
+        pathname === '/auth/logout' ? ['POST'] : null;
       if (!methods) throw new HttpError(404, 'not_found', 'Unknown Tracker route.');
       if (!methods.includes(req.method)) {
         res.setHeader('Allow', methods.join(', '));
@@ -115,21 +123,42 @@ export function createApp(sessions, {
           ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])))
         throw new HttpError(403, 'invalid_origin', 'Reload this page before trying again.');
       const id = handle(req);
-      if (pathname === '/auth/login') {
+      if (pathname === '/auth/start') {
+        // The page sends signed-out visitors here with silent=1: ask Farm
+        // quietly first, and show the splash only if there is no Farm sign-in.
+        const silent = url.searchParams.get('silent') === '1', cookies = [];
+        if (id) {
+          try { await sessions.authorize(id); return redirect('/'); }
+          catch (error) {
+            if (error.status === 403) return redirect(splash('denied'));
+            if (error.status !== 401) return redirect(splash('unavailable'));
+            // A session adopted moments ago that is already refused would loop.
+            if (silent && sessions.recent(id, 120000)) { sessions.forget(id); return redirect(splash('failed'), [cookie('', 0)]); }
+            sessions.forget(id); cookies.push(cookie('', 0));
+          }
+        }
         limit(req);
-        const data = await body(req, 8192);
-        if (typeof data.email !== 'string' || !data.email.trim() || data.email.length > 320 ||
-            typeof data.password !== 'string' || !data.password || data.password.length > 4096)
-          throw new HttpError(400, 'invalid_request', 'Enter your email and password.');
-        const next = await sessions.login(data.email.trim(), data.password, id);
-        res.setHeader('Set-Cookie', cookie(next));
-        try { return json(200, { user: await authenticate(next) }); }
-        catch (error) { error.sessionId = next; throw error; }
+        const flow = signIn.start({ next: '/', silent });
+        return redirect(flow.location, [...cookies, flow.cookie]);
+      }
+      if (pathname === '/auth/callback') {
+        let result;
+        try { result = await signIn.finish(readCookie(req, SIGNIN_COOKIE), url.searchParams); }
+        catch (error) {
+          return redirect(splash(error.status === 403 ? 'denied' : error.code === 'signin_expired' ? 'expired' : 'failed'),
+            [signIn.clearCookie]);
+        }
+        if (result.error) return redirect(splash(result.error === 'login_required' ? '' :
+          result.error === 'access_denied' ? 'denied' : 'failed'), [signIn.clearCookie]);
+        if (id) sessions.forget(id);
+        return redirect('/', [signIn.clearCookie, cookie(sessions.adopt(result))]);
       }
       if (pathname === '/auth/logout') {
+        // Farm signs out every app that shares this sign-in; the browser then
+        // visits Farm to clear its cookie and comes back to the splash.
         await body(req, 8192);
         if (id) await sessions.logout(id);
-        res.setHeader('Set-Cookie', cookie('', 0)); return json(200, { ok: true });
+        res.setHeader('Set-Cookie', cookie('', 0)); return json(200, { ok: true, signOut: signIn.signOutURL });
       }
       if (pathname === '/auth/session') return json(200, { user: await authenticate(id) });
       const authorized = await sessions.authorize(id, mutation ? 'todos.write' : 'todos.read');

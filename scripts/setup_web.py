@@ -17,7 +17,9 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parents[1]
 API_ROOT = Path('/srv/farm/sys/api')
 CLIENT = 'tracker-web'
-CALLBACK = 'https://tracker.noiseflood.farm'
+SITE = 'https://tracker.noiseflood.farm'
+# Farm central sign-in returns here (id.noiseflood.farm, S256 PKCE).
+CALLBACK = SITE + '/auth/callback'
 CEILINGS = {'tracker': ['todos.read', 'todos.write']}
 
 
@@ -102,7 +104,7 @@ def validate_authority(connection, user_id):
         "SELECT r.audience,r.base_url FROM auth_service_registry r "
         "JOIN services s ON s.id=r.service_id WHERE s.name='tracker'"
     ).fetchall()
-    if len(service) != 1 or tuple(service[0]) != ('urn:farm:service:tracker', CALLBACK):
+    if len(service) != 1 or tuple(service[0]) != ('urn:farm:service:tracker', SITE):
         raise SetupError('Tracker must already have its expected Farm audience and public URL')
 
 
