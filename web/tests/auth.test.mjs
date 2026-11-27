@@ -10,7 +10,7 @@ import { createApp } from '../server/app.mjs';
 import { createBffVault } from '../server/vault.mjs';
 import { createCentralFetch } from '../server/central-fetch.mjs';
 import { createTrackerFetch } from '../server/tracker-fetch.mjs';
-import { createSignIn } from '../server/farm-signin.mjs';
+import { clientAddress, createSignIn } from '@noiseflood/auth/app-signin';
 import http from 'node:http';
 
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -349,8 +349,7 @@ test('confidential central transport identifies itself and never forwards browse
   assert.equal(seen[0].headers['x-api-key'], undefined);
 });
 
-test('sign-in limits count each visitor behind the tunnel separately', async () => {
-  const { clientAddress } = await import('../server/farm-signin.mjs');
+test('sign-in limits count each visitor behind the tunnel separately', () => {
   const req = (headers, remoteAddress = '127.0.0.1') => ({ headers, socket: { remoteAddress } });
   // Through cloudflared: nginx sees loopback, Cloudflare names the visitor.
   assert.equal(clientAddress(req({ 'x-real-ip': '127.0.0.1', 'cf-connecting-ip': '203.0.113.9' })), '203.0.113.9');

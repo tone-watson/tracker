@@ -3,7 +3,7 @@ import { createSessions } from './sessions.mjs';
 import { createApp } from './app.mjs';
 import { createCentralFetch } from './central-fetch.mjs';
 import { authorityOrigin } from './authority-fetch.mjs';
-import { createSignIn } from './farm-signin.mjs';
+import { createSignIn } from '@noiseflood/auth/app-signin';
 
 try { authorityOrigin(); }
 catch (error) {

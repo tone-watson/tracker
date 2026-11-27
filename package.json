@@ -11,7 +11,7 @@
     "test:browser": "node web/tests/ui-smoke.mjs"
   },
   "dependencies": {
-    "@noiseflood/auth": "file:vendor/noiseflood-auth-0.7.0.tgz"
+    "@noiseflood/auth": "file:vendor/noiseflood-auth-0.8.0.tgz"
   },
   "devDependencies": {
     "playwright": "1.63.0"

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { COOKIE } from './sessions.mjs';
 import { HttpError } from './service-token.mjs';
 import { createTrackerFetch } from './tracker-fetch.mjs';
-import { clientAddress, createSignIn, readCookie } from './farm-signin.mjs';
+import { clientAddress, createSignIn, readCookie } from '@noiseflood/auth/app-signin';
 import { createCentralFetch } from './central-fetch.mjs';
 
 const ORIGIN = 'https://tracker.noiseflood.farm';
