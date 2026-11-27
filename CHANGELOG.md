@@ -1,6 +1,11 @@
 # Changelog
 
 
+## v1.4.2 - 2026-11-27
+### CHANGED:
+- Reinstall npm dependencies at release when they are stale
+
+
 ## v1.4.1 - 2026-11-27
 ### CHANGED:
 - Update shared authentication to 0.7.0
