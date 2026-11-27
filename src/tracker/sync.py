@@ -213,7 +213,7 @@ def main():
     if args.initialize:
         for repo in discover_repositories(args.root):
             if repo.has_todo:
-                subprocess.run([sys.executable, "/srv/farm/sys/cli/commands/init.py"], cwd=repo.root, check=True)
+                subprocess.run([sys.executable, "/opt/farm/cli/current/commands/init.py"], cwd=repo.root, check=True)
     result = run(Store(args.database), args.root, args.pending)
     print(json.dumps(result))
     return 1 if result["errors"] else 0
