@@ -4,7 +4,7 @@
   ],
   "name": "tracker",
   "description": "Private agent-managed task lists through Farm MCP",
-  "version": "1.4.3",
+  "version": "1.5.0",
   "workflow": "release",
   "scripts": {
     "build": "sh scripts/runtime.sh sync",

@@ -1,6 +1,11 @@
 # Changelog
 
 
+## v1.5.0 - 2026-11-27
+### CHANGED:
+- Run Tracker from /opt/farm/tracker/current
+
+
 ## v1.4.3 - 2026-11-27
 ### CHANGED:
 - Use the shared Farm sign-in from @noiseflood/auth 0.8.0
