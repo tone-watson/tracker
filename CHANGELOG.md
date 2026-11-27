@@ -1,6 +1,11 @@
 # Changelog
 
 
+## v1.4.0 - 2026-11-27
+### CHANGED:
+- Count sign-in attempts per visitor behind the Cloudflare tunnel
+
+
 ## v1.3.1 - 2026-11-26
 ### CHANGED:
 - Retry the WAL switch when two services open the database together
