@@ -11,7 +11,9 @@ checks both `/healthz` endpoints, switching back if either fails. The sync worke
 uses the new release on its next run. `farm build tracker --version X.Y.Z` deploys
 an older release. Secrets live in `/opt/farm/tracker/shared/secrets` (mode 0700,
 files 0600), which the setup scripts below write and the services read; the
-database stays in `/data/databases/personal/tracker`. Unit changes still need
+database stays in `/data/databases/personal/tracker`. The Python units start
+through `scripts/live_python.sh`, which resolves the release's physical folder so
+a running process never imports from a newer release. Unit changes still need
 installing by the operator and `sudo systemctl daemon-reload`.
 
 ## Local Farm authorization transport
