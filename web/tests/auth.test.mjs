@@ -348,3 +348,14 @@ test('confidential central transport identifies itself and never forwards browse
   assert.equal(seen[0].headers.cookie, undefined);
   assert.equal(seen[0].headers['x-api-key'], undefined);
 });
+
+test('sign-in limits count each visitor behind the tunnel separately', async () => {
+  const { clientAddress } = await import('../server/farm-signin.mjs');
+  const req = (headers, remoteAddress = '127.0.0.1') => ({ headers, socket: { remoteAddress } });
+  // Through cloudflared: nginx sees loopback, Cloudflare names the visitor.
+  assert.equal(clientAddress(req({ 'x-real-ip': '127.0.0.1', 'cf-connecting-ip': '203.0.113.9' })), '203.0.113.9');
+  assert.equal(clientAddress(req({ 'cf-connecting-ip': '203.0.113.9' }, '::ffff:127.0.0.1')), '203.0.113.9');
+  // Not through the tunnel: the header can't choose another address.
+  assert.equal(clientAddress(req({ 'x-real-ip': '192.168.1.20', 'cf-connecting-ip': '203.0.113.9' })), '192.168.1.20');
+  assert.equal(clientAddress(req({}, '::1')), '::1');
+});

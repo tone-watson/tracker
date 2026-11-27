@@ -17,6 +17,15 @@ const random = () => crypto.randomBytes(32).toString('base64url');
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length &&
   crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+// Behind cloudflared every request reaches nginx from loopback, so X-Real-IP is
+// 127.0.0.1 for everyone; then Cloudflare's client address is used. A request
+// that didn't come through the tunnel can't pick its own address that way.
+export function clientAddress(req) {
+  const direct = req.headers['x-real-ip'] || req.socket.remoteAddress || '?';
+  const cloudflare = req.headers['cf-connecting-ip'];
+  return typeof cloudflare === 'string' && cloudflare && /^(?:127\.|::1$|::ffff:127\.)/.test(direct) ? cloudflare : direct;
+}
+
 /** Read exactly one value of a cookie; duplicates are treated as absent. */
 export function readCookie(req, name) {
   const values = (req.headers.cookie || '').split(';').map(s => s.trim()).filter(s => s.startsWith(name + '='));

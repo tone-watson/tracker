@@ -5,7 +5,7 @@ import path from 'node:path';
 import { COOKIE } from './sessions.mjs';
 import { HttpError } from './service-token.mjs';
 import { createTrackerFetch } from './tracker-fetch.mjs';
-import { createSignIn, readCookie } from './farm-signin.mjs';
+import { clientAddress, createSignIn, readCookie } from './farm-signin.mjs';
 import { createCentralFetch } from './central-fetch.mjs';
 
 const ORIGIN = 'https://tracker.noiseflood.farm';
@@ -58,7 +58,7 @@ export function createApp(sessions, {
 } = {}) {
   const attempts = new Map();
   function limit(req) {
-    const ip = req.headers['x-real-ip'] || req.socket.remoteAddress, now = Date.now();
+    const ip = clientAddress(req), now = Date.now();
     for (const [key, value] of attempts) if (value.until <= now) attempts.delete(key);
     const state = attempts.get(ip) || { count: 0, until: now + 60000 };
     if (state.count >= 10 || (!attempts.has(ip) && attempts.size >= 10000))
