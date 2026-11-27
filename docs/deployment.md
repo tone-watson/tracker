@@ -1,5 +1,19 @@
 # Install and activate Tracker
 
+## Live release (since 2026-11-27)
+
+The services run a released copy, `/opt/farm/tracker/current`, never this
+checkout. After `farm release`, `farm build tracker` builds the latest tag into
+`/opt/farm/tracker/releases/<version>` (`sh scripts/runtime.sh sync`: its own
+`.venv` on the farm's managed Python 3.11.15 and `npm ci`), switches `current`,
+restarts `farm-tracker` and `farm-tracker-web` (or prints the sudo restart) and
+checks both `/healthz` endpoints, switching back if either fails. The sync worker
+uses the new release on its next run. `farm build tracker --version X.Y.Z` deploys
+an older release. Secrets live in `/opt/farm/tracker/shared/secrets` (mode 0700,
+files 0600), which the setup scripts below write and the services read; the
+database stays in `/data/databases/personal/tracker`. Unit changes still need
+installing by the operator and `sudo systemctl daemon-reload`.
+
 ## Local Farm authorization transport
 
 Tracker's API and browser backend send Farm authorization requests through the
@@ -78,7 +92,7 @@ cd /srv/farm/private/tracker
 ```
 
 The account must already have Tracker read/write entitlement. Browser credentials
-are in ignored `secrets/tracker-web.token` and `secrets/tracker-web-vault.key`;
+are in `/opt/farm/tracker/shared/secrets/tracker-web.token` and `tracker-web-vault.key`;
 encrypted browser sessions live in `/var/lib/farm-tracker-web/sessions`, created
 by systemd. Since 2026-11-26 the UI signs in through Farm's central sign-in
 site (`id.noiseflood.farm`, contract
@@ -138,10 +152,9 @@ The two new MCP tools need tool-catalog refresh; existing Tracker OAuth scopes
 are unchanged. A health response or isolated browser fixture does not establish
 live Farm browser login or successful production file synchronization.
 
-For future releases, restart `farm-tracker.service` for Python changes and
-`farm-tracker-web.service` for browser-server changes. Static assets are served
-from disk; refresh the browser after frontend changes. Sync is a one-shot worker
-and uses new source on its next run. Reinstall changed unit/config files and run
+For future releases, run `farm release`, then `farm build tracker`, which
+restarts both services (see "Live release" above). Refresh the browser after
+frontend changes. Reinstall changed unit/config files and run
 `sudo systemctl daemon-reload` before restarting their services.
 
 ## Original service installation
@@ -179,7 +192,7 @@ authorize arbitrary new users. Scope names are `todos.read`/`todos.write` upstre
 and `tracker.todos.read`/`tracker.todos.write` in MCP. All authorized callers share
 all Tracker lists.
 
-The credential file is `/srv/farm/private/tracker/secrets/tracker-entitlement.token`.
+The credential file is `/opt/farm/tracker/shared/secrets/tracker-entitlement.token`.
 Keep its directory mode 0700 and file mode 0600. It is ignored by Git. The service
 fails startup with an actionable message and exit status 78 if the file is absent,
 unreadable or malformed. The unit does not retry configuration failures. Fix the

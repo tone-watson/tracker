@@ -14,8 +14,9 @@ import stat
 import sys
 from urllib.parse import quote
 
-ROOT = Path(__file__).resolve().parents[1]
 API_ROOT = Path('/srv/farm/sys/api')
+# The live release's secrets (docs/deployment.md), written by this setup.
+SECRETS = Path('/opt/farm/tracker/shared/secrets')
 CLIENT = 'tracker-web'
 SITE = 'https://tracker.noiseflood.farm'
 # Farm central sign-in returns here (id.noiseflood.farm, S256 PKCE).
@@ -197,7 +198,7 @@ def main():
     try:
         uri = 'file:' + quote('/data/databases/api.db') + '?mode=' + ('rw' if args.apply else 'ro')
         with sqlite3.connect(uri, uri=True, timeout=10) as connection:
-            report = provision(connection, args.user_id, ROOT / 'secrets', args.apply)
+            report = provision(connection, args.user_id, SECRETS, args.apply)
         print(json.dumps(report, indent=2))
     except SetupError as error:
         parser.exit(1, str(error) + '\n')

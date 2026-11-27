@@ -17,7 +17,7 @@ from urllib.parse import quote
 API_ROOT = Path("/srv/farm/sys/api")
 DATABASE = Path("/data/databases/api.db")
 POLICY = API_ROOT / "docs/security/fixtures/tracker-service-policy.json"
-CREDENTIAL = Path("/srv/farm/private/tracker/secrets/tracker-entitlement.token")
+CREDENTIAL = Path("/opt/farm/tracker/shared/secrets/tracker-entitlement.token")
 TOKEN = re.compile(r"fsvc_[A-Za-z0-9_-]{43,128}")
 
 

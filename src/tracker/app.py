@@ -51,7 +51,7 @@ def create_app(database=None, auth=None, now=None):
     if auth is None:
         path = os.environ.get(
             "TRACKER_FARM_ENTITLEMENT_CREDENTIAL_FILE",
-            "/srv/farm/private/tracker/secrets/tracker-entitlement.token",
+            "/opt/farm/tracker/shared/secrets/tracker-entitlement.token",
         )
         auth = load_auth(path)
     store = Store(

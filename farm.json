@@ -19,5 +19,29 @@
       "export PATH=\"/home/gradywoodruff/.nvm/versions/node/v22.23.4/bin:$PATH\"; npm ls --all >/dev/null 2>&1 || npm ci --ignore-scripts --no-audit --no-fund",
       "sh scripts/runtime.sh check"
     ]
+  },
+  "build": {
+    "category": "server",
+    "help": "Deploy Tracker (API and web) to /opt/farm/tracker",
+    "name": "tracker",
+    "platforms": [
+      "server"
+    ],
+    "schema_version": 1
+  },
+  "live": {
+    "health": [
+      "http://127.0.0.1:8792/healthz",
+      "http://127.0.0.1:8793/healthz"
+    ],
+    "install": [
+      "sh scripts/runtime.sh sync"
+    ],
+    "keep": 3,
+    "name": "tracker",
+    "services": [
+      "farm-tracker.service",
+      "farm-tracker-web.service"
+    ]
   }
 }

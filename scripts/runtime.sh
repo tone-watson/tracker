@@ -3,7 +3,12 @@ set -eu
 cd "$(dirname "$0")/.."
 case "${1:-check}" in
   sync)
-    /home/gradywoodruff/.local/bin/uv sync --frozen
+    # The farm's shared uv cache and managed Python, as in Floodgate and the color
+    # trainer, so a release folder gets the same interpreter as the checkout.
+    export UV_CACHE_DIR=/srv/farm/.uv/cache
+    export UV_PYTHON_INSTALL_DIR=/srv/farm/.uv/python
+    export UV_LINK_MODE=copy
+    /home/gradywoodruff/.local/bin/uv sync --frozen --python 3.11.15 --managed-python --no-python-downloads
     PATH="/home/gradywoodruff/.nvm/versions/node/v22.23.4/bin:$PATH" npm ci --ignore-scripts
     ;;
   check)

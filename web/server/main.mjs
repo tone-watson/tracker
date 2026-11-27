@@ -13,8 +13,10 @@ catch (error) {
 
 let sessions, signIn;
 try {
-  const credential = fs.readFileSync('/srv/farm/private/tracker/secrets/tracker-web.token', 'utf8').trim();
-  const key = fs.readFileSync('/srv/farm/private/tracker/secrets/tracker-web-vault.key', 'utf8').trim();
+  // The live release's secrets live beside it, not in a checkout (see docs/deployment.md).
+  const secrets = process.env.TRACKER_SECRETS_DIR || '/opt/farm/tracker/shared/secrets';
+  const credential = fs.readFileSync(`${secrets}/tracker-web.token`, 'utf8').trim();
+  const key = fs.readFileSync(`${secrets}/tracker-web-vault.key`, 'utf8').trim();
   if (!/^fbff_[A-Za-z0-9_-]{43,128}$/.test(credential)) throw new Error('Invalid client credential');
   const central = createCentralFetch({ credential });
   sessions = createSessions({ directory: '/var/lib/farm-tracker-web/sessions', key, central });

@@ -14,5 +14,5 @@ Farm service credentials. Manager episode todos are independent.
 - Auth requires Farm Tracker audience tokens and live session entitlement.
   There is no production authentication bypass, shared user session or per-list owner.
 - Do not open the production database for tests. Use pytest temporary databases.
-- Keep docs in `docs/`, credentials in ignored `secrets/`, and never log task
+- Keep docs in `docs/`, credentials in `/opt/farm/tracker/shared/secrets` (never in Git), and never log task
   contents or credentials. Details support text and JSON; no arbitrary file paths.
