@@ -1,6 +1,11 @@
 # Changelog
 
 
+## v1.4.3 - 2026-11-27
+### CHANGED:
+- Use the shared Farm sign-in from @noiseflood/auth 0.8.0
+
+
 ## v1.4.2 - 2026-11-27
 ### CHANGED:
 - Reinstall npm dependencies at release when they are stale
