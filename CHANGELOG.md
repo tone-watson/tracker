@@ -1,6 +1,12 @@
 # Changelog
 
 
+## v1.5.1 - 2026-11-28
+### CHANGED:
+- Run farm init from the live CLI release
+- Start Tracker's Python units through scripts/live_python.sh
+
+
 ## v1.5.0 - 2026-11-27
 ### CHANGED:
 - Run Tracker from /opt/farm/tracker/current
