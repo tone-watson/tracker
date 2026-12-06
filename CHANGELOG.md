@@ -1,6 +1,11 @@
 # Changelog
 
 
+## v1.5.2 - 2026-12-06
+### CHANGED:
+- Docs: farm release now builds; drop the separate farm build step
+
+
 ## v1.5.1 - 2026-11-28
 ### CHANGED:
 - Run farm init from the live CLI release
