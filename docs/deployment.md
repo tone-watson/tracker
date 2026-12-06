@@ -3,13 +3,14 @@
 ## Live release (since 2026-11-27)
 
 The services run a released copy, `/opt/farm/tracker/current`, never this
-checkout. After `farm release`, `farm build tracker` builds the latest tag into
+checkout. `farm release` runs `farm build tracker`, which builds the latest tag into
 `/opt/farm/tracker/releases/<version>` (`sh scripts/runtime.sh sync`: its own
 `.venv` on the farm's managed Python 3.11.15 and `npm ci`), switches `current`,
 restarts `farm-tracker` and `farm-tracker-web` (or prints the sudo restart) and
 checks both `/healthz` endpoints, switching back if either fails. The sync worker
 uses the new release on its next run. `farm build tracker --version X.Y.Z` deploys
-an older release. Secrets live in `/opt/farm/tracker/shared/secrets` (mode 0700,
+an older release. Run `farm build tracker` by hand only to retry a failed build.
+Secrets live in `/opt/farm/tracker/shared/secrets` (mode 0700,
 files 0600), which the setup scripts below write and the services read; the
 database stays in `/data/databases/personal/tracker`. The Python units start
 through `scripts/live_python.sh`, which resolves the release's physical folder so
@@ -36,19 +37,17 @@ rejected, environment HTTP proxies are ignored, and local failure does not retry
 over the public route. Response limits and request timeouts remain enforced.
 
 No dependency, schema, nginx or systemd unit changes are needed for this upgrade.
-Run the normal Tracker release, then restart both processes:
+Run the normal Tracker release; its build restarts both processes:
 
 ```bash
 cd /srv/farm/private/tracker
 farm release patch
-sudo systemctl restart farm-tracker.service farm-tracker-web.service
 ```
 
-MCP has the matching local transport change in its own release. Release and
-restart Tracker first, then release MCP (which builds its server) and run
-`sudo systemctl restart farm-mcp.service`. Either version remains protocol
-compatible during this sequence. There is no new OAuth grant, credential
-provisioning, forced sign-in or tool-catalog refresh.
+MCP has the matching local transport change in its own release. Release Tracker
+first, then release MCP, whose build compiles its server and restarts `farm-mcp`.
+Either version remains protocol compatible during this sequence. There is no new
+OAuth grant, credential provisioning, forced sign-in or tool-catalog refresh.
 
 For an explicit public-route rollback, set
 `Environment=TRACKER_FARM_TRANSPORT_ORIGIN=https://noiseflood.farm` in a systemd
@@ -154,10 +153,10 @@ The two new MCP tools need tool-catalog refresh; existing Tracker OAuth scopes
 are unchanged. A health response or isolated browser fixture does not establish
 live Farm browser login or successful production file synchronization.
 
-For future releases, run `farm release`, then `farm build tracker`, which
-restarts both services (see "Live release" above). Refresh the browser after
-frontend changes. Reinstall changed unit/config files and run
-`sudo systemctl daemon-reload` before restarting their services.
+For future releases, run `farm release`; its build restarts both services (see
+"Live release" above). Refresh the browser after frontend changes. Reinstall
+changed unit/config files and run `sudo systemctl daemon-reload` before restarting
+their services.
 
 ## Original service installation
 
