@@ -1,6 +1,11 @@
 # Changelog
 
 
+## v1.5.3 - 2026-12-09
+### CHANGED:
+- Docs: agents run farm release after a task and the allowed service restarts
+
+
 ## v1.5.2 - 2026-12-06
 ### CHANGED:
 - Docs: farm release now builds; drop the separate farm build step
