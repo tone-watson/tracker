@@ -5,8 +5,10 @@ SQLite database is `/data/databases/personal/tracker/tracker.db`. Farm API owns
 identity and grants; `/srv/farm/sys/mcp` exposes the tools and delegates scoped
 Farm service credentials. Manager episode todos are independent.
 
-- Follow root `farm.json` release workflow. Work and commit on `develop`; releases,
-  tags, pushes, privileged installation and production restarts belong to the user.
+- Follow root `farm.json` release workflow. Work and commit on `develop`, then release
+  with `farm release <patch|minor|major>`; never tag or push by hand. Restart its
+  units yourself with `sudo -n systemctl restart ...` when a change needs it;
+  privileged installation (unit files, nginx) belongs to the user.
 - Python 3.11+, isolated uv environment. `sh scripts/runtime.sh sync`, then
   `sh scripts/runtime.sh check`. Do not install into other services' environments.
 - Changes must preserve append-only history, transaction-safe revisions,
